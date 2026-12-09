@@ -16,17 +16,41 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      # Guarda a chave de assinatura entre builds (para atualizar sem desinstalar)
+      - name: Cache da chave
+        uses: actions/cache@v4
         with:
-          gradle-version: '8.7'
+          path: ~/.android/debug.keystore
+          key: kirby-keystore-v1
 
       - name: Gerar projeto
         run: bash gerar.sh
 
-      - name: Compilar APK
-        run: gradle assembleDebug --no-daemon
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+
+      # Tenta de novo só se for erro de rede (Maven "429"); erro de código aparece resumido
+      - name: Compilar (release)
+        run: |
+          set -o pipefail
+          for i in 1 2 3 4; do
+            if gradle assembleRelease --no-daemon --console=plain 2>&1 | tee build.log; then
+              exit 0
+            fi
+            if grep -q "^e: " build.log; then
+              echo ""
+              echo "=========== ERROS DE COMPILAÇÃO ==========="
+              grep "^e: " build.log | sed 's#file:///home/runner/work/[^/]*/[^/]*/##'
+              echo "==========================================="
+              exit 1
+            fi
+            echo "Falha de rede/Maven na tentativa $i. Aguardando para tentar de novo..."
+            sleep $((i * 30))
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Kirby-Nightmare-Port
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Kirby-APK
+          path: app/build/outputs/apk/release/*.apk
